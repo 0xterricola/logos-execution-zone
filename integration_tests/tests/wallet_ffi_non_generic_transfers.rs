@@ -237,6 +237,62 @@ fn wallet_ffi_public_transfer_to_a_foreign_initial_key() -> Result<()> {
     }
 
     let before = ffi_balance(sender, &from, true);
+
+    use core_ffi::wallet::types::{FfiAccountIdentity, FfiAccountIdentityKind};
+    use integration_tests::ffi_helpers::wallet::wallet_ffi_transfer_public_with_initial_key_checked;
+
+    let mut recipient = FfiAccountIdentity {
+        kind: FfiAccountIdentityKind::PublicForeign,
+        account_id: to,
+        initial_key,
+        ..Default::default()
+    };
+
+    // Reject contradictory identities in both execution modes.
+    for dry_run in [true, false] {
+        unsafe {
+            wallet_ffi_set_dry_run(sender, dry_run).unwrap();
+        }
+
+        for alter_key in [false, true] {
+            if alter_key {
+                recipient.initial_key.key_commitment.data[0] ^= 1;
+            } else {
+                recipient.account_id.data[0] ^= 1;
+            }
+
+            let mut rejected = FfiTransferResult::default();
+
+            let result = unsafe {
+                wallet_ffi_transfer_public_with_initial_key_checked(
+                    sender,
+                    &raw const from,
+                    &raw const recipient,
+                    &raw const amount,
+                    &raw mut rejected,
+                )
+            };
+
+            assert_eq!(result, error::FfiOperationError::InvalidAccountId);
+            assert!(!rejected.success);
+            assert!(rejected.tx_hash.is_null());
+            assert_eq!(ffi_balance(sender, &from, true), before);
+
+            unsafe {
+                assert_eq!(
+                    wallet_ffi_get_account_public(sender, &raw const to, &raw mut absent,),
+                    error::FfiOperationError::AccountNotFound
+                );
+            }
+
+            if alter_key {
+                recipient.initial_key.key_commitment.data[0] ^= 1;
+            } else {
+                recipient.account_id.data[0] ^= 1;
+            }
+        }
+    }
+
     let mut preview = FfiTransferResult::default();
 
     unsafe {
@@ -252,10 +308,10 @@ fn wallet_ffi_public_transfer_to_a_foreign_initial_key() -> Result<()> {
         );
 
         wallet_ffi_set_dry_run(sender, true).unwrap();
-        wallet_ffi_transfer_public_with_initial_key(
+        wallet_ffi_transfer_public_with_initial_key_checked(
             sender,
             &raw const from,
-            &raw const initial_key,
+            &raw const recipient,
             &raw const amount,
             &raw mut preview,
         )
@@ -280,10 +336,10 @@ fn wallet_ffi_public_transfer_to_a_foreign_initial_key() -> Result<()> {
 
     let mut transfer = FfiTransferResult::default();
     unsafe {
-        wallet_ffi_transfer_public_with_initial_key(
+        wallet_ffi_transfer_public_with_initial_key_checked(
             sender,
             &raw const from,
-            &raw const initial_key,
+            &raw const recipient,
             &raw const amount,
             &raw mut transfer,
         )
