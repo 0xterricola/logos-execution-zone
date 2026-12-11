@@ -3273,6 +3273,22 @@ enum FfiOperationError wallet_ffi_transfer_public_with_initial_key(struct Wallet
                                                                    struct FfiTransferResult *out_result);
 
 /**
+ * Transfer native tokens to a foreign public account whose initial
+ * signing key matches the caller's expected account ID.
+ *
+ * Both dry-run and submission reject contradictory recipient identities.
+ *
+ * # Safety
+ * The wallet handle must be valid. All pointer arguments must be valid,
+ * aligned, and non-overlapping. The result pointer must be writable.
+ */
+enum FfiOperationError wallet_ffi_transfer_public_with_initial_key_checked(struct WalletHandle *handle,
+                                                                           const struct FfiBytes32 *from,
+                                                                           const struct FfiAccountIdentity *to,
+                                                                           const uint8_t (*amount)[16],
+                                                                           struct FfiTransferResult *out_result);
+
+/**
  * Send a shielded token transfer.
  *
  * Transfers tokens from a public account to a private account.

@@ -110,6 +110,96 @@ pub unsafe extern "C" fn wallet_ffi_transfer_public_with_initial_key(
     }
 }
 
+/// Transfer native tokens to a foreign public account whose initial
+/// signing key matches the caller's expected account ID.
+///
+/// Both dry-run and submission reject contradictory recipient identities.
+///
+/// # Safety
+/// The wallet handle must be valid. All pointer arguments must be valid,
+/// aligned, and non-overlapping. The result pointer must be writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wallet_ffi_transfer_public_with_initial_key_checked(
+    handle: *mut WalletHandle,
+    from: *const FfiBytes32,
+    to: *const crate::wallet::types::FfiAccountIdentity,
+    amount: *const [u8; 16],
+    out_result: *mut FfiTransferResult,
+) -> FfiOperationError {
+    unsafe {
+        transfer_public(handle, from, to, amount, out_result, |recipient| {
+            let recipient = recipient
+                .as_ref()
+                .ok_or(FfiOperationError::InvalidKeyValue)?;
+            resolve_checked_public_recipient(recipient)
+        })
+    }
+}
+
+fn resolve_checked_public_recipient(
+    recipient: &crate::wallet::types::FfiAccountIdentity,
+) -> Result<AccountIdentity, FfiOperationError> {
+    use crate::wallet::types::FfiAccountIdentityKind;
+
+    if !matches!(recipient.kind, FfiAccountIdentityKind::PublicForeign) {
+        return Err(FfiOperationError::InvalidKeyValue);
+    }
+
+    AccountIdentity::try_from(recipient)
+}
+
+#[cfg(test)]
+mod checked_public_recipient_tests {
+    use super::*;
+    use crate::wallet::types::{FfiAccountIdentity, FfiAccountIdentityKind};
+
+    fn recipient_fixture() -> FfiAccountIdentity {
+        let key = lee::signature::initial_key(&lee::signature::PublicAccountSecret::new([48; 32]));
+        AccountIdentity::public_foreign(key).unwrap().into()
+    }
+
+    #[test]
+    fn checked_public_recipient_accepts_matching_identity() {
+        let recipient = recipient_fixture();
+        let resolved = resolve_checked_public_recipient(&recipient).unwrap();
+
+        assert_eq!(resolved.account_id(), AccountId::from(recipient.account_id));
+    }
+
+    #[test]
+    fn checked_public_recipient_rejects_mismatched_account_id() {
+        let mut recipient = recipient_fixture();
+        recipient.account_id.data[0] ^= 1;
+
+        assert!(matches!(
+            resolve_checked_public_recipient(&recipient),
+            Err(FfiOperationError::InvalidAccountId)
+        ));
+    }
+
+    #[test]
+    fn checked_public_recipient_rejects_mismatched_initial_key() {
+        let mut recipient = recipient_fixture();
+        recipient.initial_key.key_commitment.data[0] ^= 1;
+
+        assert!(matches!(
+            resolve_checked_public_recipient(&recipient),
+            Err(FfiOperationError::InvalidAccountId)
+        ));
+    }
+
+    #[test]
+    fn checked_public_recipient_rejects_other_identity_kinds() {
+        let mut recipient = recipient_fixture();
+        recipient.kind = FfiAccountIdentityKind::Public;
+
+        assert!(matches!(
+            resolve_checked_public_recipient(&recipient),
+            Err(FfiOperationError::InvalidKeyValue)
+        ));
+    }
+}
+
 unsafe fn transfer_public<T>(
     handle: *mut WalletHandle,
     from: *const FfiBytes32,
